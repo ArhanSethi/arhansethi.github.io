@@ -67,6 +67,14 @@ body.bare .topbar{opacity:0;transform:translateY(-12px)}
 .ctime span{font-size:.18em;font-weight:600;letter-spacing:-.01em;color:var(--ink2);margin-left:.3em}
 .csub{font-size:clamp(17px,1.5vw,29px);font-weight:500;color:var(--ink2);margin-top:.7em}
 .peek{font-size:clamp(12px,.95vw,18px);width:27em;padding:1.5em 1.6em}
+.rcol{display:flex;flex-direction:column;gap:clamp(14px,1.2vw,24px)}
+.wt-top{display:flex;align-items:center;justify-content:space-between}
+.wt-temp{font-size:4.6em;font-weight:300;letter-spacing:-.05em;line-height:1}
+.wt-ico{width:3.6em;height:3.6em}.wt-ico svg{width:100%;height:100%}
+.wt-cond{font-size:1.25em;font-weight:600;margin-top:.3em}
+.wt-hl{font-size:1.05em;color:var(--ink2);font-weight:500;margin-top:.15em}
+.wt-hours{display:flex;justify-content:space-between;margin-top:1em;padding-top:1em;border-top:1px solid var(--hair)}
+.wt-hours .hr{font-size:.95em}.wt-hours .hr svg{width:1.9em;height:1.9em;margin:.35em auto}
 .peek h3{margin:0 0 .9em;font-size:1em;font-weight:600;color:var(--ink2);text-transform:uppercase;letter-spacing:.02em}
 .prow{display:grid;grid-template-columns:2em 1fr auto;align-items:center;gap:.4em .7em;font-size:1.25em;font-weight:600;padding:.55em 0;border-top:1px solid var(--hair)}
 .prow:first-of-type{border-top:0;padding-top:0}
@@ -191,7 +199,8 @@ var CFG = {
   lat: P.get('lat'), lon: P.get('lon'), place: P.get('place'),
   units: (P.get('units') || 'f').toLowerCase(), h24: P.get('h24') === '1',
   nightStart: +(P.get('night') || 22), nightEnd: +(P.get('day') || 6),
-  speed: +(P.get('speed') || 1) // 2 = scenes stay up twice as long
+  speed: +(P.get('speed') || 1), // 2 = scenes stay up twice as long
+  rotate: P.get('rotate') === '1' // add ?rotate=1 to cycle through full-screen scenes
 };
 var $ = function (id) { return document.getElementById(id); };
 var DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -242,7 +251,7 @@ function loadWeather(lat, lon) {
     '&current=temperature_2m,weather_code,is_day,apparent_temperature&hourly=temperature_2m,weather_code,is_day' +
     '&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max' +
     '&timezone=auto&forecast_days=6&temperature_unit=' + (CFG.units === 'c' ? 'celsius' : 'fahrenheit'))
-    .then(function (w) { WX = w; refreshInPlace(); }).catch(function () {});
+    .then(function (w) { if (w && w.current && w.daily) { WX = w; refreshInPlace(); } }).catch(function () {});
   if (!PLACE) getJSON('https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en&latitude=' + lat + '&longitude=' + lon)
     .then(function (g) { PLACE = g.city || g.locality || ''; }).catch(function () {});
 }
@@ -328,6 +337,7 @@ function schedule(fn, ms) { clearTimeout(fn.t); fn.t = setTimeout(fn, ms); }
 /* ===== Scene list. Rebuilt from fresh data every time a scene changes ===== */
 function chunk(list, n) { var out = []; for (var i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; }
 function buildScenes() {
+  if (!CFG.rotate) return [{ key: 'clock', type: 'clock', dur: 3600 }];
   var S = [{ key: 'clock', type: 'clock', dur: 14 }];
   var now = Date.now();
 
@@ -416,6 +426,19 @@ function cricketCard(m, i) {
     (m.summary && !/^(live|scheduled)$/i.test(m.summary) ? '<div class="summary">' + esc(m.summary) + '</div>' : '') +
     '<div class="cbot"><span>' + esc(m.where) + '</span><span>' + esc(m.state === 'pre' ? DAYS[m.date.getDay()] : '') + '</span></div></div>';
 }
+/* Compact weather tile for the clock screen. */
+function weatherTile() {
+  if (!WX) return '';
+  var w = WX, c = CODES[w.current.weather_code] || ['', 'cloud'], now = Date.now(), hours = '', n = 0;
+  for (var i = 0; i < w.hourly.time.length && n < 5; i++) {
+    var t = new Date(w.hourly.time[i]); if (t.getTime() + 3600e3 <= now) continue;
+    hours += '<div class="hr">' + (n ? hm(t, true).replace(' ', '') : 'Now') + icon(w.hourly.weather_code[i], !w.hourly.is_day[i]) + '<b>' + Math.round(w.hourly.temperature_2m[i]) + '°</b></div>'; n++;
+  }
+  return '<div class="glass peek"' + rise(2) + '><h3>' + esc(PLACE || 'Weather') + '</h3>' +
+    '<div class="wt-top"><div class="wt-temp">' + Math.round(w.current.temperature_2m) + '°</div><div class="wt-ico">' + icon(w.current.weather_code, !w.current.is_day) + '</div></div>' +
+    '<div class="wt-cond">' + c[0] + '</div><div class="wt-hl">H:' + Math.round(w.daily.temperature_2m_max[0]) + '°  L:' + Math.round(w.daily.temperature_2m_min[0]) + '° · Feels like ' + Math.round(w.current.apparent_temperature) + '°</div>' +
+    '<div class="wt-hours">' + hours + '</div></div>';
+}
 function renderClock() {
   var d = new Date(), t = hm(d).split(' '), sub = '';
   if (WX) { var c = CODES[WX.current.weather_code] || ['']; sub = c[0] + ', ' + Math.round(WX.current.temperature_2m) + '°. High ' + Math.round(WX.daily.temperature_2m_max[0]) + '°, low ' + Math.round(WX.daily.temperature_2m_min[0]) + '°.'; }
@@ -434,7 +457,7 @@ function renderClock() {
   }).join('') + '</div>' : '';
   return '<div class="clock-scene"><div><div class="cdate"' + rise(0) + '>' + DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + '</div>' +
     '<div class="ctime" id="bigTime"' + rise(1) + '>' + t[0] + (t[1] ? '<span>' + t[1] + '</span>' : '') + '</div>' +
-    '<div class="csub"' + rise(2) + '>' + esc(sub) + '</div></div>' + peek + '</div>';
+    (CFG.rotate ? '<div class="csub"' + rise(2) + '>' + esc(sub) + '</div>' : '') + '</div><div class="rcol">' + weatherTile() + peek + '</div></div>';
 }
 function renderSched(sc) {
   return '<div class="sched">' + sc.games.map(function (g, i) {
@@ -493,6 +516,7 @@ function setWall(c) {
 /* ===== Scene engine ===== */
 var scenes = [], cur = null, front = 0, timer;
 function pager() {
+  if (scenes.length < 2) { $('pager').innerHTML = ''; return; }
   $('pager').innerHTML = scenes.map(function (s) { return '<i' + (cur && s.key === cur.key ? ' class="on" style="--d:' + (s.dur * CFG.speed) + 's"' : '') + '></i>'; }).join('');
 }
 function titleFor(sc) { return sc.type === 'clock' ? '' : esc(sc.title) + (sc.sub ? ' <small>' + esc(sc.sub) + '</small>' : ''); }
@@ -548,7 +572,7 @@ document.addEventListener('pointerup', function () {
     var el = document.documentElement;
     if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(function () {});
     else if (document.exitFullscreen) document.exitFullscreen();
-  } else setTimeout(function () { if (Date.now() - lastTap >= 350) advance(); }, 360);
+  } else if (CFG.rotate) setTimeout(function () { if (Date.now() - lastTap >= 350) advance(); }, 360);
   lastTap = now;
 });
 function wake() { if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(function () {}); }
