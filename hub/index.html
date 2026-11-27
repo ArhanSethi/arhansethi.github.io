@@ -256,15 +256,30 @@ function loadWeather(lat, lon) {
     .then(function (g) { PLACE = g.city || g.locality || ''; }).catch(function () {});
 }
 function startWeather() {
-  var go = function (lat, lon) { loadWeather(lat, lon); setInterval(function () { loadWeather(lat, lon); }, 15 * 60000); };
+  var started = false;
+  var go = function (lat, lon) {
+    if (started) return; started = true;
+    loadWeather(lat, lon); setInterval(function () { loadWeather(lat, lon); }, 15 * 60000);
+  };
+  var save = function (l) { try { localStorage.setItem('hub-loc', JSON.stringify(l)); } catch (e) {} };
   if (CFG.lat && CFG.lon) return go(CFG.lat, CFG.lon);
   var s = null; try { s = JSON.parse(localStorage.getItem('hub-loc')); } catch (e) {}
-  if (s) return go(s.lat, s.lon);
-  if (navigator.geolocation) navigator.geolocation.getCurrentPosition(function (p) {
+  if (s && s.lat && s.lon) return go(s.lat, s.lon);
+  // If the browser won't share a precise location, estimate it from the internet connection.
+  var byIP = function () {
+    if (started) return;
+    getJSON('https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en').then(function (g) {
+      if (g.latitude == null || g.longitude == null) return;
+      if (!PLACE) PLACE = g.city || g.locality || '';
+      go(g.latitude.toFixed(3), g.longitude.toFixed(3));
+    }).catch(function () {});
+  };
+  setTimeout(byIP, 8000); // covers a location prompt nobody answers
+  if (!navigator.geolocation) return byIP();
+  navigator.geolocation.getCurrentPosition(function (p) {
     var l = { lat: p.coords.latitude.toFixed(3), lon: p.coords.longitude.toFixed(3) };
-    try { localStorage.setItem('hub-loc', JSON.stringify(l)); } catch (e) {}
-    go(l.lat, l.lon);
-  }, function () {}, { timeout: 15000 });
+    save(l); go(l.lat, l.lon);
+  }, byIP, { timeout: 15000 });
 }
 
 /* ===== College football: ACC (group 1) and SEC (group 8) ===== */
@@ -428,7 +443,7 @@ function cricketCard(m, i) {
 }
 /* Compact weather tile for the clock screen. */
 function weatherTile() {
-  if (!WX) return '';
+  if (!WX) return '<div class="glass peek"' + rise(2) + '><h3>Weather</h3><div class="wt-cond">Finding your location</div></div>';
   var w = WX, c = CODES[w.current.weather_code] || ['', 'cloud'], now = Date.now(), hours = '', n = 0;
   for (var i = 0; i < w.hourly.time.length && n < 5; i++) {
     var t = new Date(w.hourly.time[i]); if (t.getTime() + 3600e3 <= now) continue;
