@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Art Frame</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<!--
+  Art Frame: turns any TV with a web browser into a matted art display.
+  Built for the Samsung Tizen browser (2018 models run an old Chromium), so this file
+  sticks to ES5-style JS and avoids newer CSS (inset, flex gap, min()/max()).
+
+  KILL SWITCH: everything lives in this one folder (frame/). Delete the folder and it's gone.
+  Nothing is installed on the TV. On the TV, Forget settings in the panel clears what this page saved.
+-->
+<style>
+:root{--mat:#f2efe7;--core-hi:#fdfcf8;--core-lo:#d9d4c8;--frame:transparent;--ink:#f4f1ea}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:#000}
+body{font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--ink);-webkit-user-select:none;user-select:none;-webkit-font-smoothing:antialiased}
+
+/* Frame moulding fills the screen; the mat sits inside it. */
+#stage{position:fixed;top:0;left:0;right:0;bottom:0;background:var(--frame)}
+#stage.wood:before{content:"";position:absolute;top:0;left:0;right:0;bottom:0;opacity:.45;mix-blend-mode:multiply;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .18' numOctaves='3' seed='4'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .2 0 0 0 0 .1 0 0 0 1.4 -.3'/%3E%3C/filter%3E%3Crect width='400' height='400' filter='url(%23g)'/%3E%3C/svg%3E")}
+#mat{position:absolute;background:var(--mat);overflow:hidden}
+/* Paper fibre on the mat board */
+#mat:before{content:"";position:absolute;top:0;left:0;right:0;bottom:0;opacity:.09;mix-blend-mode:multiply;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='300' height='300' filter='url(%23n)'/%3E%3C/svg%3E")}
+/* Shadow the moulding casts onto the mat */
+#mat.framed:after{content:"";position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none;
+  box-shadow:inset 0 .45vh 1.2vh rgba(0,0,0,.32),inset .3vh 0 .9vh rgba(0,0,0,.18),inset -.2vh 0 .7vh rgba(0,0,0,.12)}
+
+/* One artwork: bevelled window cut into the mat, with the print behind it */
+.piece{position:absolute;opacity:0;-webkit-transition:opacity 2.4s ease;transition:opacity 2.4s ease}
+.piece.on{opacity:1}
+.bevel{position:absolute;top:0;left:0;right:0;bottom:0;border-style:solid;
+  border-color:var(--core-hi) var(--core-lo) var(--core-lo) var(--core-hi)}
+.print{position:absolute;overflow:hidden;background:#222}
+.print img{display:block;width:100%;height:100%}
+/* Matte-print treatment: grain, uneven room light, and the mat's shadow falling onto the art */
+.grain,.light,.lip{position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none}
+.grain{mix-blend-mode:multiply;background-size:220px 220px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.1' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E")}
+.light{mix-blend-mode:soft-light;background:radial-gradient(ellipse at 22% 8%,rgba(255,248,232,.55),rgba(255,248,232,0) 55%),linear-gradient(170deg,rgba(0,0,0,0) 40%,rgba(0,0,0,.35))}
+.lip{box-shadow:inset .35vh .5vh .9vh rgba(0,0,0,.38),inset -.1vh -.1vh .3vh rgba(0,0,0,.12)}
+
+/* Museum label on the mat */
+.label{position:absolute;left:0;right:0;text-align:center;color:rgba(40,36,30,.62);font-size:1.25vh;letter-spacing:.06em;line-height:1.5}
+.label b{font-weight:600;letter-spacing:.02em}
+body.darkmat .label{color:rgba(240,236,228,.55)}
+body.nolabel .label{display:none}
+
+/* Whole-room effects */
+#room{position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;mix-blend-mode:soft-light;
+  background:radial-gradient(ellipse at 30% 0%,rgba(255,244,220,.35),rgba(255,244,220,0) 60%),radial-gradient(ellipse at 50% 110%,rgba(0,0,0,.3),rgba(0,0,0,0) 60%)}
+#dim{position:fixed;top:0;left:0;right:0;bottom:0;pointer-events:none;background:#000;opacity:0;-webkit-transition:opacity 60s linear;transition:opacity 60s linear}
+
+#note{position:absolute;left:0;right:0;top:46%;text-align:center;color:rgba(40,36,30,.6);font-size:2vh;letter-spacing:.04em;display:none}
+body.darkmat #note{color:rgba(240,236,228,.6)}
+
+/* Control panel: large targets for a TV remote's pointer */
+#panel{position:fixed;left:50%;bottom:4vh;width:84vh;margin-left:-42vh;background:rgba(18,17,15,.9);border-radius:1.6vh;padding:2.2vh 2.6vh 1.6vh;font-size:1.9vh;
+  opacity:0;visibility:hidden;-webkit-transition:opacity .35s,visibility .35s;transition:opacity .35s,visibility .35s;box-shadow:0 2vh 6vh rgba(0,0,0,.5)}
+body.show #panel{opacity:1;visibility:visible}
+#panel h1{font-size:2.3vh;font-weight:600;margin:0 0 .4vh}
+#panel .now{color:rgba(244,241,234,.6);margin:0 0 1.6vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;margin:0 0 1.1vh}
+.row>span{width:14vh;-webkit-flex:none;flex:none;color:rgba(244,241,234,.6)}
+.row .opts{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap}
+button{font:inherit;color:var(--ink);background:rgba(255,255,255,.08);border:.2vh solid transparent;border-radius:.9vh;padding:.8vh 1.5vh;margin:0 .8vh .6vh 0;cursor:pointer}
+button:hover,button:focus{background:rgba(255,255,255,.18);outline:none}
+button.sel{border-color:#f4f1ea;background:rgba(255,255,255,.16)}
+.actions{border-top:.1vh solid rgba(255,255,255,.14);padding-top:1.4vh;margin-top:.6vh}
+.actions .kill{color:#ffb4a6}
+</style>
+</head>
+<body class="nolabel">
+<div id="stage"><div id="mat"><div id="note"></div></div></div>
+<div id="room"></div>
+<div id="dim"></div>
+
+<div id="panel" role="dialog" aria-label="Art frame settings">
+  <h1>Art frame</h1>
+  <p class="now" id="now">Loading…</p>
+  <div class="row"><span>Collection</span><div class="opts" data-key="source">
+    <button data-v="aic">Art Institute</button><button data-v="met">The Met</button><button data-v="mine">My photos</button></div></div>
+  <div class="row"><span>Mat</span><div class="opts" data-key="mat">
+    <button data-v="white">White</button><button data-v="ivory">Ivory</button><button data-v="stone">Stone</button><button data-v="black">Black</button><button data-v="none">None</button></div></div>
+  <div class="row"><span>Mat size</span><div class="opts" data-key="matSize">
+    <button data-v="0.07">Slim</button><button data-v="0.12">Medium</button><button data-v="0.18">Wide</button></div></div>
+  <div class="row"><span>Frame</span><div class="opts" data-key="frame">
+    <button data-v="none">TV bezel</button><button data-v="black">Black</button><button data-v="oak">Oak</button><button data-v="walnut">Walnut</button><button data-v="white">White</button></div></div>
+  <div class="row"><span>Matte look</span><div class="opts" data-key="matte">
+    <button data-v="0">Off</button><button data-v="0.5">Subtle</button><button data-v="1">Full</button></div></div>
+  <div class="row"><span>Change every</span><div class="opts" data-key="every">
+    <button data-v="10">10 min</button><button data-v="30">30 min</button><button data-v="60">1 hr</button><button data-v="240">4 hr</button><button data-v="1440">Daily</button></div></div>
+  <div class="row"><span>Extras</span><div class="opts">
+    <button data-toggle="label">Show label</button><button data-toggle="night">Dim at night</button></div></div>
+  <div class="row actions"><div class="opts">
+    <button id="prev">‹ Previous</button><button id="next">Next ›</button><button id="fs">Full screen</button><button id="hide">Hide</button><button id="forget" class="kill">Forget settings</button></div></div>
+</div>
+
+<script src="art/list.js"></script>
+<script>
+(function () {
+'use strict';
+
+/* ===== Settings (saved per browser; Forget settings wipes them) ===== */
+var KEY = 'art-frame-v1';
+var DEFAULTS = { source: 'aic', mat: 'white', matSize: '0.12', frame: 'none', matte: '0.5', every: '30', label: false, night: true };
+var S = {};
+try { S = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { S = {}; }
+for (var k in DEFAULTS) if (!(k in S)) S[k] = DEFAULTS[k];
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+
+var MATS = {
+  white: { mat: '#f2efe7', hi: '#fdfcf8', lo: '#d9d4c8' },
+  ivory: { mat: '#e8dfcc', hi: '#faf6ec', lo: '#cdc3ad' },
+  stone: { mat: '#c9c6bf', hi: '#efede8', lo: '#a9a59c' },
+  black: { mat: '#1c1b1a', hi: '#f4f1ea', lo: '#bdb8ad', dark: true },
+  none:  { mat: '#0b0b0b', hi: '#0b0b0b', lo: '#0b0b0b', dark: true }
+};
+var FRAMES = {
+  none: null,
+  black: { c: 'linear-gradient(180deg,#2a2a2a,#0f0f0f)' },
+  oak: { c: 'linear-gradient(180deg,#c69a64,#a57a47)', wood: true },
+  walnut: { c: 'linear-gradient(180deg,#5b3d2a,#3a2619)', wood: true },
+  white: { c: 'linear-gradient(180deg,#f3f2ee,#dcdad4)' }
+};
+
+var $ = function (id) { return document.getElementById(id); };
+var stage = $('stage'), mat = $('mat'), note = $('note');
+
+/* ===== Layout ===== */
+var current = null;   // { el, w, h, art }
+function geometry() {
+  var W = window.innerWidth, H = window.innerHeight, short = Math.min(W, H);
+  var f = FRAMES[S.frame] ? Math.round(short * 0.035) : 0;
+  return { W: W, H: H, f: f, iw: W - 2 * f, ih: H - 2 * f };
+}
+function applyLook() {
+  var m = MATS[S.mat] || MATS.white, fr = FRAMES[S.frame], g = geometry();
+  var root = document.documentElement.style;
+  root.setProperty('--mat', m.mat); root.setProperty('--core-hi', m.hi); root.setProperty('--core-lo', m.lo);
+  stage.style.background = fr ? fr.c : '#000';
+  stage.className = fr && fr.wood ? 'wood' : '';
+  mat.className = fr ? 'framed' : '';
+  mat.style.left = mat.style.top = g.f + 'px';
+  mat.style.width = g.iw + 'px'; mat.style.height = g.ih + 'px';
+  document.body.className = (m.dark ? 'darkmat ' : '') + (S.label ? '' : 'nolabel ') + document.body.className.replace(/\b(darkmat|nolabel)\b/g, '').trim();
+  var k = parseFloat(S.matte) || 0;
+  $('room').style.opacity = k;
+  if (current) place(current);
+  syncPanel();
+}
+function place(p) {
+  var g = geometry(), none = S.mat === 'none';
+  var short = Math.min(g.iw, g.ih);
+  var margin = none ? 0 : Math.round(short * parseFloat(S.matSize));
+  var bev = none ? 0 : Math.max(2, Math.round(short * 0.0045));
+  var aw = g.iw - 2 * margin - 2 * bev, ah = g.ih - 2 * margin - 2 * bev;
+  var scale = Math.min(aw / p.w, ah / p.h);
+  var dw = Math.round(p.w * scale), dh = Math.round(p.h * scale);
+  var ow = dw + 2 * bev, oh = dh + 2 * bev;
+  var x = Math.round((g.iw - ow) / 2);
+  // Framers "bottom-weight" a mat: the art sits a little above centre.
+  var y = Math.round((g.ih - oh) / 2 - (none ? 0 : margin * 0.08));
+  var s = p.el.style;
+  s.left = x + 'px'; s.top = y + 'px'; s.width = ow + 'px'; s.height = oh + 'px';
+  p.el.querySelector('.bevel').style.borderWidth = bev + 'px';
+  var pr = p.el.querySelector('.print').style;
+  pr.left = pr.top = bev + 'px'; pr.width = dw + 'px'; pr.height = dh + 'px';
+  var k = parseFloat(S.matte) || 0;
+  p.el.querySelector('img').style.filter = p.el.querySelector('img').style.webkitFilter =
+    'contrast(' + (1 - 0.1 * k) + ') saturate(' + (1 - 0.12 * k) + ') brightness(' + (1 - 0.03 * k) + ') sepia(' + (0.06 * k) + ')';
+  p.el.querySelector('.grain').style.opacity = 0.16 * k;
+  p.el.querySelector('.light').style.opacity = k;
+  p.el.querySelector('.lip').style.display = none ? 'none' : '';
+  var lab = p.el.querySelector('.label');
+  lab.style.top = (oh + Math.round(margin * 0.22)) + 'px';
+  lab.style.left = lab.style.right = (-margin) + 'px';
+}
+
+function show(art, img) {
+  var el = document.createElement('div');
+  el.className = 'piece';
+  el.innerHTML = '<div class="bevel"></div><div class="print"><div class="grain"></div><div class="light"></div><div class="lip"></div></div><div class="label"></div>';
+  el.querySelector('.print').insertBefore(img, el.querySelector('.grain'));
+  var bits = [];
+  if (art.title) bits.push('<b>' + esc(art.title) + '</b>');
+  var by = [art.artist, art.date].filter(Boolean).join(', ');
+  if (by) bits.push(esc(by));
+  el.querySelector('.label').innerHTML = bits.join('<br>');
+  var p = { el: el, w: img.naturalWidth, h: img.naturalHeight, art: art };
+  place(p);
+  mat.appendChild(el);
+  var old = current; current = p;
+  note.style.display = 'none';
+  el.offsetWidth; // flush so the fade runs
+  el.className = 'piece on';
+  if (old) { old.el.className = 'piece'; setTimeout(function () { if (old.el.parentNode) old.el.parentNode.removeChild(old.el); }, 2600); }
+  $('now').textContent = (art.title || 'Untitled') + (art.artist ? ' · ' + art.artist : '') + (art.date ? ', ' + art.date : '');
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function say(msg) { note.textContent = msg; note.style.display = msg ? 'block' : 'none'; }
+
+/* ===== Art sources ===== */
+function getJSON(url) {
+  return fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+}
+function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
+function cached(name, maxAgeH, make) {
+  try {
+    var c = JSON.parse(localStorage.getItem('art-frame-cache-' + name));
+    if (c && Date.now() - c.t < maxAgeH * 3600e3 && c.v && c.v.length) return Promise.resolve(c.v);
+  } catch (e) {}
+  return make().then(function (v) {
+    try { localStorage.setItem('art-frame-cache-' + name, JSON.stringify({ t: Date.now(), v: v })); } catch (e) {}
+    return v;
+  });
+}
+
+// Art Institute of Chicago: public-domain paintings from their highlighted ("boosted") set.
+function aicList() {
+  return cached('aic', 72, function () {
+    var base = 'https://api.artic.edu/api/v1/artworks/search' +
+      '?query[bool][must][0][term][is_public_domain]=true' +
+      '&query[bool][must][1][term][artwork_type_id]=1' +
+      '&query[bool][must][2][term][is_boosted]=true' +
+      '&fields=id,title,artist_title,date_display,image_id,thumbnail&limit=100&page=';
+    return Promise.all([1, 2, 3].map(function (n) {
+      return getJSON(base + n).then(function (d) { return d.data || []; }).catch(function () { return []; });
+    })).then(function (pages) {
+      var out = [], seen = {};
+      pages.forEach(function (rows) {
+        rows.forEach(function (a) {
+          if (!a.image_id || seen[a.image_id] || !a.thumbnail || a.thumbnail.width < 1200) return;
+          seen[a.image_id] = 1;
+          out.push({
+            src: 'https://www.artic.edu/iiif/2/' + a.image_id + '/full/1686,/0/default.jpg',
+            fallback: 'https://www.artic.edu/iiif/2/' + a.image_id + '/full/843,/0/default.jpg',
+            title: a.title, artist: a.artist_title, date: a.date_display
+          });
+        });
+      });
+      if (!out.length) throw new Error('empty');
+      return out;
+    });
+  });
+}
+
+// The Met: highlighted European paintings. Each object is looked up when it's due.
+function metList() {
+  return cached('met', 72, function () {
+    return getJSON('https://collectionapi.metmuseum.org/public/collection/v1/search?departmentId=11&isHighlight=true&hasImages=true&q=painting')
+      .then(function (d) { if (!d.objectIDs || !d.objectIDs.length) throw new Error('empty'); return d.objectIDs.map(function (id) { return { met: id }; }); });
+  });
+}
+function resolve(art) {
+  if (!art.met) return Promise.resolve(art);
+  return getJSON('https://collectionapi.metmuseum.org/public/collection/v1/objects/' + art.met).then(function (o) {
+    if (!o.isPublicDomain || !o.primaryImage) throw new Error('no image');
+    return { src: o.primaryImage, fallback: o.primaryImageSmall, title: o.title, artist: o.artistDisplayName, date: o.objectDate };
+  });
+}
+
+// Your own pictures in frame/art/. Listed through GitHub's API, or art/list.js as a fallback.
+var IMG_EXT = /\.(jpe?g|png|webp|gif|avif)$/i;
+function mineList() {
+  var host = location.hostname, m = host.match(/^([^.]+)\.github\.io$/);
+  var listed = m ? getJSON('https://api.github.com/repos/' + m[1] + '/' + host + '/contents/frame/art')
+      .then(function (d) { return d.filter(function (f) { return f.type === 'file' && IMG_EXT.test(f.name); }).map(function (f) { return f.name; }); })
+    : Promise.reject();
+  return listed.catch(function () { return []; }).then(function (names) {
+    var extra = (window.FRAME_ART || []).map(function (a) { return typeof a === 'string' ? { file: a } : a; });
+    var seen = {}, out = [];
+    extra.concat(names.map(function (n) { return { file: n }; })).forEach(function (a) {
+      var f = a.file || a.src; if (!f || seen[f]) return; seen[f] = 1;
+      out.push({ src: /^https?:/.test(f) ? f : 'art/' + encodeURIComponent(f), title: a.title || '', artist: a.artist || '', date: a.date || '' });
+    });
+    if (!out.length) throw new Error('none');
+    return out;
+  });
+}
+
+/* ===== Playback ===== */
+var bag = [], history = [], hIdx = -1, loading = false, timer = null, listFor = null;
+function listForSource() {
+  return S.source === 'met' ? metList() : S.source === 'mine' ? mineList() : aicList();
+}
+function refill() {
+  if (listFor === S.source && bag.length) return Promise.resolve();
+  return listForSource().then(function (list) { bag = shuffle(list.slice()); listFor = S.source; });
+}
+function loadImage(art) {
+  return new Promise(function (ok, fail) {
+    var tries = [art.src, art.fallback].filter(Boolean), t;
+    function attempt() {
+      if (!tries.length) return fail(new Error('image failed'));
+      var img = new Image(), url = tries.shift();
+      clearTimeout(t);
+      t = setTimeout(function () { img.onload = img.onerror = null; attempt(); }, 45000);
+      img.onload = function () { clearTimeout(t); ok(img); };
+      img.onerror = function () { clearTimeout(t); attempt(); };
+      img.alt = art.title || '';
+      img.src = url;
+    }
+    attempt();
+  });
+}
+function advance(step) {
+  if (loading) return;
+  loading = true;
+  var go;
+  if (step < 0 && hIdx > 0) { hIdx--; go = Promise.resolve(history[hIdx]); }
+  else if (step > 0 && hIdx < history.length - 1) { hIdx++; go = Promise.resolve(history[hIdx]); }
+  else go = pick(6);
+  go.then(function (r) { show(r.art, r.img); schedule(); })
+    .catch(function (e) {
+      if (S.source === 'mine') say('Add pictures to the frame/art folder of your site to see them here.');
+      else if (!current) say('Couldn’t reach the museum. Trying again in a minute.');
+      clearTimeout(timer); timer = setTimeout(function () { advance(1); }, 60000);
+    })
+    .then(function () { loading = false; });
+}
+function pick(triesLeft) {
+  return refill().then(function () {
+    var raw = bag.shift();
+    if (!raw) { listFor = null; throw new Error('empty'); }
+    return resolve(raw).then(function (art) {
+      return loadImage(art).then(function (img) {
+        var r = { art: art, img: img };
+        history = history.slice(0, hIdx + 1); history.push(r);
+        if (history.length > 20) history.shift();
+        hIdx = history.length - 1;
+        return r;
+      });
+    });
+  }).catch(function (e) {
+    if (triesLeft > 0 && listFor) return pick(triesLeft - 1);
+    throw e;
+  });
+}
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(function () { advance(1); }, (parseFloat(S.every) || 30) * 60000);
+}
+
+/* ===== Night dimming (gentle, over a minute) ===== */
+function tickNight() {
+  var h = new Date().getHours(), o = 0;
+  if (S.night) o = (h >= 23 || h < 6) ? 0.45 : (h >= 21 || h < 7) ? 0.22 : 0;
+  $('dim').style.opacity = o;
+}
+
+/* ===== Panel ===== */
+var hideT;
+function openPanel() {
+  document.body.classList.add('show');
+  clearTimeout(hideT); hideT = setTimeout(closePanel, 12000);
+}
+function closePanel() { document.body.classList.remove('show'); }
+function syncPanel() {
+  Array.prototype.forEach.call(document.querySelectorAll('.opts[data-key]'), function (g) {
+    Array.prototype.forEach.call(g.children, function (b) { b.classList.toggle('sel', String(S[g.getAttribute('data-key')]) === b.getAttribute('data-v')); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-toggle]'), function (b) { b.classList.toggle('sel', !!S[b.getAttribute('data-toggle')]); });
+}
+$('panel').addEventListener('click', function (e) {
+  e.stopPropagation(); openPanel();
+  var b = e.target.closest ? e.target.closest('button') : e.target;
+  if (!b) return;
+  var g = b.parentNode.getAttribute('data-key');
+  if (g) {
+    var changedSource = g === 'source' && S.source !== b.getAttribute('data-v');
+    S[g] = b.getAttribute('data-v'); save(); applyLook();
+    if (g === 'every') schedule();
+    if (changedSource) { bag = []; listFor = null; history = []; hIdx = -1; advance(1); }
+  } else if (b.hasAttribute('data-toggle')) {
+    var t = b.getAttribute('data-toggle'); S[t] = !S[t]; save(); applyLook(); tickNight();
+  }
+});
+$('next').onclick = function () { advance(1); };
+$('prev').onclick = function () { advance(-1); };
+$('hide').onclick = function (e) { e.stopPropagation(); closePanel(); };
+$('fs').onclick = function () {
+  var d = document.documentElement, r = d.requestFullscreen || d.webkitRequestFullscreen;
+  if (r) try { r.call(d); } catch (e) {}
+};
+$('forget').onclick = function () {
+  try {
+    Object.keys(localStorage).forEach(function (k) { if (k.indexOf('art-frame') === 0) localStorage.removeItem(k); });
+  } catch (e) {}
+  S = {}; for (var k in DEFAULTS) S[k] = DEFAULTS[k];
+  applyLook(); tickNight(); $('now').textContent = 'Settings cleared. This page no longer stores anything on this TV.';
+};
+document.addEventListener('click', function () { document.body.classList.contains('show') ? closePanel() : openPanel(); });
+document.addEventListener('keydown', function (e) {
+  var k = e.key || '', c = e.keyCode;
+  if (k === 'ArrowRight' || c === 39 || c === 417) { advance(1); e.preventDefault(); }
+  else if (k === 'ArrowLeft' || c === 37 || c === 412) { advance(-1); e.preventDefault(); }
+  else if (k === 'Escape' || c === 10009) closePanel();
+  else if (k === 'Enter' || c === 13) openPanel();
+});
+var rz; window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(applyLook, 150); });
+
+applyLook();
+tickNight(); setInterval(tickNight, 5 * 60000);
+say('');
+advance(1);
+})();
+</script>
+</body>
+</html>
