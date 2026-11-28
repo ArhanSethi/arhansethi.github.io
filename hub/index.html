@@ -604,29 +604,56 @@ function tick() {
 
 
 /* ===== Photos =====
-   Drop images into hub/photos/ in the repo. The page lists that folder through GitHub's API,
-   so there's no list to maintain. A hub/photos/photos.json array of file names also works. */
+   Two sources: images in hub/photos/ in the repo (listed through GitHub's API, or a
+   hub/photos/photos.json array of file names), and photos people add on /hub/upload/,
+   which live in the hub-photos Cloudflare Worker (source in hub/worker/). */
 var PHOTOS = [], pTimer, pIdx = 0, ptile = null, vIdx = 0, vTimer, vIdle;
 var PHOTO_EXT = /\.(jpe?g|png|webp|gif|avif)$/i;
 function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
-function setPhotos(names) {
-  var list = names.filter(function (n) { return PHOTO_EXT.test(n); }).map(function (n) { return 'photos/' + encodeURIComponent(n); });
-  if (list.slice().sort().join() === PHOTOS.slice().sort().join()) return;
+var PHOTO_API = 'https://hub-photos.arhan-sethi08.workers.dev'; // uploads from the /hub/upload/ page
+var REPO_PHOTOS = null, CLOUD_PHOTOS = null;
+/* Merge both sources. The first load is shuffled; later, new photos are slotted in to show next. */
+function setPhotos() {
+  var all = (CLOUD_PHOTOS || []).concat(REPO_PHOTOS || []);
+  try { localStorage.setItem('hub-photo-urls', JSON.stringify(all)); } catch (e) {}
+  applyPhotos(all);
+}
+function applyPhotos(all) {
+  if (all.slice().sort().join() === PHOTOS.slice().sort().join()) return;
   var first = !PHOTOS.length;
-  PHOTOS = shuffle(list); pIdx = 0;
-  try { localStorage.setItem('hub-photos', JSON.stringify(names)); } catch (e) {}
+  if (first) { PHOTOS = shuffle(all.slice()); pIdx = 0; }
+  else {
+    var cur = PHOTOS[pIdx], fresh = all.filter(function (u) { return PHOTOS.indexOf(u) < 0; });
+    PHOTOS = PHOTOS.filter(function (u) { return all.indexOf(u) >= 0; });
+    var at = Math.max(0, PHOTOS.indexOf(cur));
+    PHOTOS.splice.apply(PHOTOS, [at + 1, 0].concat(fresh));
+    pIdx = at;
+  }
   if (first && PHOTOS.length) { buildTile(); refreshInPlace(); }
 }
-function loadPhotos() {
+function loadRepoPhotos() {
   var host = location.hostname, m = host.match(/^([^.]+)\.github\.io$/);
   var viaGitHub = m ? getJSON('https://api.github.com/repos/' + m[1] + '/' + host + '/contents/hub/photos')
       .then(function (d) { return d.filter(function (f) { return f.type === 'file'; }).map(function (f) { return f.name; }); })
     : Promise.reject();
   viaGitHub
     .catch(function () { return getJSON('photos/photos.json'); })
-    .then(setPhotos)
-    .catch(function () { try { var c = JSON.parse(localStorage.getItem('hub-photos')); if (c) setPhotos(c); } catch (e) {} });
+    .then(function (names) {
+      REPO_PHOTOS = names.filter(function (n) { return PHOTO_EXT.test(n); }).map(function (n) { return 'photos/' + encodeURIComponent(n); });
+      setPhotos();
+    })
+    .catch(fromCache);
 }
+function loadCloudPhotos() {
+  getJSON(PHOTO_API + '/photos')
+    .then(function (list) { CLOUD_PHOTOS = list.map(function (p) { return p.url; }); setPhotos(); })
+    .catch(fromCache);
+}
+function fromCache() {
+  if (PHOTOS.length) return;
+  try { var c = JSON.parse(localStorage.getItem('hub-photo-urls')); if (c && c.length) applyPhotos(c); } catch (e) {}
+}
+function loadPhotos() { loadRepoPhotos(); loadCloudPhotos(); }
 function slotHTML() { return '<div class="pslot"><div class="pbg"></div><img alt=""></div>'; }
 function buildTile() {
   if (ptile) return;
@@ -717,7 +744,7 @@ document.addEventListener('pointerdown', function () { if (!keepOn) keepAlive().
 document.addEventListener('visibilitychange', function () { if (!document.hidden && keepAudio) keepAudio.play().catch(function () {}); });
 
 tick(); setInterval(tick, 1000);
-startWeather(); loadFootball(); loadCricket(); loadPhotos(); setInterval(loadPhotos, 60 * 60000); wake();
+startWeather(); loadFootball(); loadCricket(); loadPhotos(); setInterval(loadRepoPhotos, 60 * 60000); setInterval(loadCloudPhotos, 5 * 60000); wake();
 advance();
 </script>
 </body>
