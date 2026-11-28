@@ -93,6 +93,24 @@ body.bare .topbar{opacity:0;transform:translateY(-12px)}
 .wt-hl{font-size:1.05em;color:var(--ink2);font-weight:500;margin-top:.15em}
 .wt-hours{display:flex;justify-content:space-between;margin-top:1em;padding-top:1em;border-top:1px solid var(--hair)}
 .wt-hours .hr{font-size:.95em}.wt-hours .hr svg{width:1.9em;height:1.9em;margin:.35em auto}
+/* Photo layout: photos fill the left, clock and tiles stack on the right. */
+.still .layer.full{bottom:var(--edge)}
+.clock-scene.photo-mode{grid-template-columns:minmax(0,1fr) clamp(290px,28vw,540px);align-items:stretch;gap:clamp(18px,2vw,40px);padding:var(--edge) 0 0}
+.photo-mode .lcol{padding:0;justify-content:stretch}
+.photo-mode .photo-tile{max-width:none;margin:0}
+.photo-mode .rcol{align-self:stretch;justify-content:flex-start;gap:clamp(14px,2vh,24px);min-height:0}
+.photo-mode .rcol>.peek{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+.photo-mode .rclock{margin-bottom:clamp(2px,.8vh,10px)}
+.photo-mode .wt-top{margin-top:auto}
+.photo-mode .wt-hours{margin-top:auto}
+.photo-mode .prow{flex:1;padding:0}
+.photo-mode .prow:first-of-type{padding:0}
+.photo-mode .peek{width:100%;font-size:clamp(11px,.84vw,16px);padding:1.4em 1.5em}
+.photo-mode .wt-temp{font-size:3.7em}.photo-mode .wt-ico{width:2.9em;height:2.9em}
+.rclock{padding:.2em .2em 0}
+.rclock .cdate{font-size:clamp(16px,1.45vw,28px)}
+.rclock .ctime{font-size:clamp(70px,7.4vw,142px);margin-top:.04em}
+.rclock .ctime span{font-size:.24em}
 .peek h3{margin:0 0 .9em;font-size:1em;font-weight:600;color:var(--ink2);text-transform:uppercase;letter-spacing:.02em}
 .prow{display:grid;grid-template-columns:2em 1fr auto;align-items:center;gap:.4em .7em;font-size:1.25em;font-weight:600;padding:.55em 0;border-top:1px solid var(--hair)}
 .prow:first-of-type{border-top:0;padding-top:0}
@@ -492,11 +510,18 @@ function renderClock() {
       .map(function (g) { return { logo: g.teams[0].logo, n: (g.teams[0].rank ? g.teams[0].rank + ' ' : '') + g.teams[0].abbr + ' at ' + (g.teams[1].rank ? g.teams[1].rank + ' ' : '') + g.teams[1].abbr, s: (dayWord(g.date) === 'Today' ? 'Today' : DAYS[g.date.getDay()].slice(0, 3)) + ' ' + hm(g.date, true) }; });
   }
   var cl = CRIC.filter(function (m) { return m.state === 'in'; })[0];
-  if (cl && rows.length < 4) rows.push({ logo: cl.teams[0] && cl.teams[0].logo, n: cl.teams.map(function (t) { return t.abbr; }).join(' v '), s: cl.title });
+  if (cl && rows.length >= 3) rows = rows.slice(0, 2); // three rows at most
+  if (cl) rows.push({ logo: cl.teams[0] && cl.teams[0].logo, n: cl.teams.map(function (t) { return t.abbr; }).join(' v '), s: cl.title });
   var peek = rows.length ? '<div class="glass peek"' + rise(3) + '><h3>' + head + '</h3>' + rows.map(function (r) {
     return '<div class="prow"><img src="' + esc(r.logo) + '" alt=""><span class="n">' + esc(r.n) + '</span><span class="s">' + esc(r.s) + '</span></div>';
   }).join('') + '</div>' : '';
-  return '<div class="clock-scene"><div class="lcol">' + (PHOTOS.length ? '<div id="photoSlot"></div>' : '') + '<div class="cdate"' + rise(0) + '>' + DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + '</div>' +
+  var dateHTML = DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate(), timeHTML = t[0] + (t[1] ? '<span>' + t[1] + '</span>' : '');
+  if (PHOTOS.length) {
+    return '<div class="clock-scene photo-mode"><div class="lcol"><div id="photoSlot"></div></div><div class="rcol">' +
+      '<div class="rclock"' + rise(0) + '><div class="cdate">' + dateHTML + '</div><div class="ctime" id="bigTime">' + timeHTML + '</div></div>' +
+      weatherTile() + peek + '</div></div>';
+  }
+  return '<div class="clock-scene"><div class="lcol"><div class="cdate"' + rise(0) + '>' + DAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + '</div>' +
     '<div class="ctime" id="bigTime"' + rise(1) + '>' + t[0] + (t[1] ? '<span>' + t[1] + '</span>' : '') + '</div>' +
     (CFG.rotate ? '<div class="csub"' + rise(2) + '>' + esc(sub) + '</div>' : '') + '</div><div class="rcol">' + weatherTile() + peek + '</div></div>';
 }
@@ -607,7 +632,7 @@ function tick() {
    Two sources: images in hub/photos/ in the repo (listed through GitHub's API, or a
    hub/photos/photos.json array of file names), and photos people add on /hub/upload/,
    which live in the hub-photos Cloudflare Worker (source in hub/worker/). */
-var PHOTOS = [], pTimer, pIdx = 0, ptile = null, vIdx = 0, vTimer, vIdle;
+var PHOTOS = [], pTimer, pIdx = 0, ptile = null, vIdx = 0, vTimer;
 var PHOTO_EXT = /\.(jpe?g|png|webp|gif|avif)$/i;
 function shuffle(a) { for (var i = a.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 var PHOTO_API = 'https://hub-photos.arhan-sethi08.workers.dev'; // uploads from the /hub/upload/ page
@@ -629,7 +654,11 @@ function applyPhotos(all) {
     PHOTOS.splice.apply(PHOTOS, [at + 1, 0].concat(fresh));
     pIdx = at;
   }
-  if (first && PHOTOS.length) { buildTile(); refreshInPlace(); }
+  if (first && PHOTOS.length) {
+    buildTile(); refreshInPlace();
+    var wasOpen = false; try { wasOpen = localStorage.getItem('hub-viewer') === '1'; } catch (e) {}
+    if (wasOpen) openViewer(); // it was open before a reload, so reopen it
+  }
 }
 function loadRepoPhotos() {
   var host = location.hostname, m = host.match(/^([^.]+)\.github\.io$/);
@@ -686,20 +715,22 @@ function openViewer() {
   if (!PHOTOS.length) return;
   vIdx = pIdx; $('viewer').classList.add('open'); vShow(0);
   clearInterval(vTimer); vTimer = setInterval(function () { vShow(1); }, 8000);
-  bumpIdle();
+  try { localStorage.setItem('hub-viewer', '1'); } catch (e) {}
 }
-function closeViewer() { $('viewer').classList.remove('open'); clearInterval(vTimer); clearTimeout(vIdle); }
+function closeViewer() {
+  $('viewer').classList.remove('open'); clearInterval(vTimer);
+  try { localStorage.removeItem('hub-viewer'); } catch (e) {}
+}
 function vShow(step) {
   vIdx = (vIdx + step + PHOTOS.length) % PHOTOS.length;
   showIn($('viewer'), PHOTOS[vIdx]);
   $('vcount').textContent = (vIdx + 1) + ' of ' + PHOTOS.length;
 }
-function bumpIdle() { clearTimeout(vIdle); vIdle = setTimeout(closeViewer, 3 * 60000); } // go back to the dashboard on its own
 $('viewer').addEventListener('click', function (e) {
   if (e.target.id === 'vclose') return closeViewer();
   var x = e.clientX / innerWidth;
-  if (x < .3) vShow(-1); else if (x > .7) vShow(1); else return closeViewer();
-  clearInterval(vTimer); vTimer = setInterval(function () { vShow(1); }, 8000); bumpIdle();
+  if (x < .3) vShow(-1); else if (x > .7) vShow(1); else return; // only the X closes it
+  clearInterval(vTimer); vTimer = setInterval(function () { vShow(1); }, 8000);
 });
 
 /* ===== Touch: tap to skip ahead, double-tap for full screen, press and hold to reload ===== */
@@ -743,6 +774,7 @@ keepAlive().catch(function () { document.body.classList.add('needs-tap'); });
 document.addEventListener('pointerdown', function () { if (!keepOn) keepAlive().catch(function () {}); }, true);
 document.addEventListener('visibilitychange', function () { if (!document.hidden && keepAudio) keepAudio.play().catch(function () {}); });
 
+if (!CFG.rotate) document.body.classList.add('still');
 tick(); setInterval(tick, 1000);
 startWeather(); loadFootball(); loadCricket(); loadPhotos(); setInterval(loadRepoPhotos, 60 * 60000); setInterval(loadCloudPhotos, 5 * 60000); wake();
 advance();
